@@ -20,7 +20,6 @@
         "@inertiajs/react": "^3.0.3",
         "axios": "^1.15.2",
         "barcode-detector": "^3.2.5",
-        "qrcode": "^1.5.4",
         "react": "^19.2.5",
         "react-dom": "^19.2.5"
     }

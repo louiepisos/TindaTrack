@@ -2,6 +2,7 @@
 import './bootstrap'
 // Import ang global CSS styles
 import '../css/app.css'
+import '../css/shop.css'
 // Import React root renderer
 import { createRoot } from 'react-dom/client'
 // Import Inertia.js React adapter para sa server-side rendering

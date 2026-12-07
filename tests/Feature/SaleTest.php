@@ -95,6 +95,9 @@ class SaleTest extends StoreTestCase
         }
         $this->assertSame(1, Sale::count());
         $this->assertSame(9, $p->fresh()->stock_quantity);
+
+        // a changed cart with the same key is not silently dropped
+        $this->sell($this->tindera, [['product_id' => $p->id, 'quantity' => 2]], 28, ['client_key' => 'abc'])->assertSessionHasErrors('cart');
     }
 
     public function test_misc_items_need_no_product_and_add_no_profit(): void

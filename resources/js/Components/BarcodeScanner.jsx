@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import wasmUrl from 'zxing-wasm/reader/zxing_reader.wasm?url'
 
 const BARCODE_FORMATS = [
     'aztec', 'code_128', 'code_39', 'code_93', 'codabar',
@@ -6,29 +7,55 @@ const BARCODE_FORMATS = [
     'qr_code', 'upc_a', 'upc_e',
 ]
 
-export default function BarcodeScanner({ open, title = 'Scan Barcode', helper, onClose, onDetected }) {
+// the built-in scanner of the browser, or our own copy when it has none (iPhone, Firefox, Windows)
+async function makeDetector() {
+    if ('BarcodeDetector' in window) {
+        try {
+            const supported = await window.BarcodeDetector.getSupportedFormats()
+            const formats = supported.filter(format => BARCODE_FORMATS.includes(format))
+            if (formats.includes('ean_13')) return new window.BarcodeDetector({ formats })
+        } catch {
+            // use our own copy
+        }
+    }
+
+    const { BarcodeDetector, prepareZXingModule } = await import('barcode-detector/ponyfill')
+    // load the scanner file from our own server, so it also works when that other website is down
+    prepareZXingModule({
+        overrides: { locateFile: (path, prefix) => path.endsWith('.wasm') ? wasmUrl : prefix + path },
+    })
+    return new BarcodeDetector({ formats: BARCODE_FORMATS })
+}
+
+// continuous = stay open and keep scanning (for selling many items)
+// paused = the page is asking something, do not scan now
+export default function BarcodeScanner({ open, title = 'Scan Barcode', helper, status, continuous = false, paused = false, onClose, onDetected }) {
     const videoRef = useRef(null)
     const streamRef = useRef(null)
     const rafRef = useRef(null)
     const detectedRef = useRef(false)
     const onDetectedRef = useRef(onDetected)
+    const pausedRef = useRef(paused)
+    const lastRef = useRef({ code: '', at: 0 })
     const [error, setError] = useState('')
     const [manualCode, setManualCode] = useState('')
 
     useEffect(() => {
         onDetectedRef.current = onDetected
-    }, [onDetected])
+        pausedRef.current = paused
+    }, [onDetected, paused])
 
     useEffect(() => {
         if (!open) return undefined
 
         let cancelled = false
         detectedRef.current = false
+        lastRef.current = { code: '', at: 0 }
         setError('')
         setManualCode('')
 
         const stopScanner = () => {
-            if (rafRef.current) cancelAnimationFrame(rafRef.current)
+            if (rafRef.current) clearTimeout(rafRef.current)
             rafRef.current = null
             if (streamRef.current) {
                 streamRef.current.getTracks().forEach(track => track.stop())
@@ -37,22 +64,21 @@ export default function BarcodeScanner({ open, title = 'Scan Barcode', helper, o
         }
 
         const startScanner = async () => {
-            if (!('BarcodeDetector' in window)) {
-                setError('Camera barcode scanning is not supported by this browser yet. You can still enter the barcode manually below.')
+            if (!navigator.mediaDevices?.getUserMedia) {
+                setError('The camera only works on an https page. Enter the barcode manually below.')
                 return
             }
 
-            if (!navigator.mediaDevices?.getUserMedia) {
-                setError('Camera access is not available in this browser. Enter the barcode manually below.')
+            let detector
+            try {
+                detector = await makeDetector()
+            } catch {
+                setError('The scanner could not start. Check the connection, or enter the barcode manually below.')
                 return
             }
+            if (cancelled) return
 
             try {
-                const supportedFormats = await window.BarcodeDetector.getSupportedFormats?.()
-                const usableFormats = supportedFormats?.filter(format => BARCODE_FORMATS.includes(format)) || []
-                const detector = usableFormats.length
-                    ? new window.BarcodeDetector({ formats: usableFormats })
-                    : new window.BarcodeDetector()
                 const stream = await navigator.mediaDevices.getUserMedia({
                     video: { facingMode: { ideal: 'environment' } },
                     audio: false,
@@ -72,25 +98,34 @@ export default function BarcodeScanner({ open, title = 'Scan Barcode', helper, o
                 const scanFrame = async () => {
                     if (cancelled || detectedRef.current || !videoRef.current) return
 
-                    if (videoRef.current.readyState >= 2) {
+                    if (videoRef.current.readyState >= 2 && !pausedRef.current) {
                         try {
                             const codes = await detector.detect(videoRef.current)
-                            const barcode = codes.find(code => code.rawValue)?.rawValue
-                            if (barcode) {
+                            if (cancelled) return
+                            const barcode = codes.find(code => code.rawValue)?.rawValue?.trim()
+                            if (barcode && !continuous) {
                                 detectedRef.current = true
                                 stopScanner()
-                                onDetectedRef.current(barcode.trim())
+                                onDetectedRef.current(barcode)
                                 return
+                            }
+                            if (barcode) {
+                                // the same item still in front of the camera is not a second item
+                                const last = lastRef.current
+                                const isNew = barcode !== last.code || Date.now() - last.at > 1500
+                                lastRef.current = { code: barcode, at: Date.now() }
+                                if (isNew) onDetectedRef.current(barcode)
                             }
                         } catch (scanError) {
                             setError('Could not read the barcode clearly. Align it inside the frame or enter it manually.')
                         }
                     }
 
-                    rafRef.current = requestAnimationFrame(scanFrame)
+                    // a few times per second is enough and keeps the phone cool
+                    rafRef.current = setTimeout(scanFrame, 120)
                 }
 
-                rafRef.current = requestAnimationFrame(scanFrame)
+                rafRef.current = setTimeout(scanFrame, 120)
             } catch (cameraError) {
                 setError('Camera permission was blocked or no camera was found. Enter the barcode manually below.')
             }
@@ -102,13 +137,14 @@ export default function BarcodeScanner({ open, title = 'Scan Barcode', helper, o
             cancelled = true
             stopScanner()
         }
-    }, [open])
+    }, [open, continuous])
 
     if (!open) return null
 
     const submitManualCode = () => {
         const code = manualCode.trim()
         if (code) onDetectedRef.current(code)
+        setManualCode('')
     }
 
     return (
@@ -133,6 +169,7 @@ export default function BarcodeScanner({ open, title = 'Scan Barcode', helper, o
                     <div className="barcode-scan-line" />
                 </div>
 
+                {status && <div className={`barcode-notice barcode-notice--${status.type} tt-scan-status`} role="status">{status.text}</div>}
                 {error && <div className="barcode-scanner-error">⚠️ {error}</div>}
 
                 <div className="barcode-manual-entry">

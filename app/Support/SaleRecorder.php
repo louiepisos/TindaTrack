@@ -21,17 +21,26 @@ class SaleRecorder
 
         try {
             return DB::transaction(function () use ($user, $storeId, $data, $key) {
-                return self::findByKey($storeId, $key) ?? self::save($user, $storeId, $data, $key);
+                return self::alreadySaved($storeId, $key, $data) ?? self::save($user, $storeId, $data, $key);
             });
         } catch (UniqueConstraintViolationException $e) {
             // the same cart arrived twice at the same moment
-            return self::findByKey($storeId, $key) ?? throw $e;
+            return self::alreadySaved($storeId, $key, $data) ?? throw $e;
         }
     }
 
-    private static function findByKey(int $storeId, ?string $key): ?Sale
+    // the cart was saved but the answer never reached the phone, so it was sent again
+    private static function alreadySaved(int $storeId, ?string $key, array $data): ?Sale
     {
-        return $key ? Sale::where('store_id', $storeId)->where('client_key', $key)->first() : null;
+        $sale = $key ? Sale::where('store_id', $storeId)->where('client_key', $key)->first() : null;
+        $changed = $sale && (Cents::from($sale->total_amount) !== Cents::from($data['total_amount'])
+            || $sale->payment_type !== $data['payment_type']);
+        if ($changed) {
+            self::fail('This cart was already saved as ' . $sale->receiptNo() . ' (' . Cents::label(Cents::from($sale->total_amount))
+                . '). Clear the cart and sell only what was added after that.');
+        }
+
+        return $sale;
     }
 
     private static function save(User $user, int $storeId, array $data, ?string $key): Sale
