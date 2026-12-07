@@ -1,4 +1,5 @@
-FROM php:8.3-apache
+# official images, from Amazon's copy because Docker Hub is not always reachable
+FROM public.ecr.aws/docker/library/php:8.3-apache
 
 # Install dependencies
 RUN apt-get update && apt-get install -y \
@@ -22,11 +23,11 @@ RUN sed -ri -e 's!/var/www/!${APACHE_DOCUMENT_ROOT}!g' \
     /etc/apache2/conf-available/*.conf
 
 # Install Composer
-COPY --from=composer:latest /usr/bin/composer /usr/bin/composer
+COPY --from=public.ecr.aws/docker/library/composer:latest /usr/bin/composer /usr/bin/composer
 
 # Install Node.js 20 (npm -v stops the build here if something is missing)
-COPY --from=node:20-slim /usr/local/bin/node /usr/local/bin/node
-COPY --from=node:20-slim /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
+COPY --from=public.ecr.aws/docker/library/node:20-slim /usr/local/bin/node /usr/local/bin/node
+COPY --from=public.ecr.aws/docker/library/node:20-slim /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
 RUN ln -s /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
     && ln -s /usr/local/lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
     && node -v && npm -v

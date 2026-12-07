@@ -37,7 +37,7 @@ services:
 
   # ── PostgreSQL Database ──
   postgres:
-    image: postgres:16-alpine
+    image: public.ecr.aws/docker/library/postgres:16-alpine
     container_name: tindatrack_db
     restart: unless-stopped
     environment:
