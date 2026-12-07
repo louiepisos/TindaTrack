@@ -13,7 +13,8 @@ class UtangItem extends Model
     // Mass assignable attributes
     protected $fillable = [
         'utang_id',    // Foreign key sa utang table
-        'product_id',  // Which product
+        'product_id',  // Which product (empty for misc items)
+        'name',        // Name at the time (also for misc items)
         'quantity',    // How many units
         'is_tingi',    // Per piece o per pack?
         'unit_price',  // Price per unit when credit was extended

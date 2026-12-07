@@ -21,6 +21,12 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->web(append: [
             \App\Http\Middleware\HandleInertiaRequests::class,
         ]);
+        // 'owner' = pages only the owner may open
+        $middleware->alias([
+            'owner' => \App\Http\Middleware\EnsureOwner::class,
+        ]);
+        // behind ngrok / a hosting proxy the real scheme is https (needed for the phone camera)
+        $middleware->trustProxies(at: '*');
     })
     // Configure exception handling
     ->withExceptions(function (Exceptions $exceptions) {

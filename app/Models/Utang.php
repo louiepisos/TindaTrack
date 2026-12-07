@@ -17,6 +17,7 @@ class Utang extends Model
 
     // Mass assignable attributes
     protected $fillable = [
+        'store_id',       // Which store
         'customer_name',  // Name of customer
         'contact_number', // Phone number para sa follow-up
         'total_amount',   // Total amount of credit extended
@@ -38,6 +39,17 @@ class Utang extends Model
     public function items(): HasMany
     {
         return $this->hasMany(UtangItem::class);
+    }
+
+    // Payments made on this utang (history)
+    public function payments(): HasMany
+    {
+        return $this->hasMany(UtangPayment::class);
+    }
+
+    public function store(): BelongsTo
+    {
+        return $this->belongsTo(Store::class);
     }
 
     // An utang kay belongs to a user (who recorded it)

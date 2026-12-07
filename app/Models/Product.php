@@ -6,82 +6,138 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Str;
 
 // Product Model - represent ang inventory items/products
 // naay pricing info, stock levels, og relationships sa category og supplier
-// gamit sa soft deletes - products kay dili jud deleted marked as deleted lang
+//
+// how tingi works (pieces_per_pack > 1, e.g. cigarettes 20 sticks):
+//   unit_price  = price of a whole pack       tingi_price = price of 1 piece
+//   cost_price  = what one pack costs you     stock_quantity = counted in PIECES
+//   selling a pack takes pieces_per_pack pieces, selling tingi takes 1 piece
+// products with pieces_per_pack = 1 are sold as one item at unit_price.
+// karinderya food like rice can turn track_stock off (no counting at all).
 
 class Product extends Model
 {
-    // Enable soft delete functionality - products kay marked as deleted, not actually removed
     use SoftDeletes;
 
-    // Mass assignable attributes - pwedeng i-set sa create/update
     protected $fillable = [
-        'name', 'sku', 'emoji', 'description',
+        'store_id', 'name', 'sku', 'quick_code', 'emoji', 'photo_path', 'description', 'aliases',
         'category_id', 'supplier_id',
         'unit_price', 'cost_price', 'tingi_price', 'pieces_per_pack',
         'stock_quantity', 'restock_threshold', 'max_stock',
-        'unit', 'barcode', 'is_active',
+        'unit', 'pack_unit', 'scan_as', 'barcode',
+        'is_active', 'is_favorite', 'is_available', 'track_stock',
     ];
 
-    // Type casting - ensure proper data types
     protected $casts = [
-        'unit_price'        => 'decimal:2',   // 2 decimal places for prices
+        'unit_price'        => 'decimal:2',
         'cost_price'        => 'decimal:2',
         'tingi_price'       => 'decimal:2',
         'pieces_per_pack'   => 'integer',
         'stock_quantity'    => 'integer',
         'restock_threshold' => 'integer',
+        'quick_code'        => 'integer',
         'is_active'         => 'boolean',
+        'is_favorite'       => 'boolean',
+        'is_available'      => 'boolean',
+        'track_stock'       => 'boolean',
     ];
+
+    protected $appends = ['status'];
+
+    // new products get a store, a sku and the next free quick code by themselves
+    protected static function booted(): void
+    {
+        static::creating(function (Product $p) {
+            $p->store_id ??= Store::orderBy('id')->value('id');
+            if (empty($p->sku)) {
+                $p->sku = 'PRD-' . strtoupper(Str::random(6));
+            }
+            if (empty($p->quick_code)) {
+                $p->quick_code = (int) static::withTrashed()->where('store_id', $p->store_id)->max('quick_code') + 1;
+            }
+        });
+    }
 
     // ── Relationships ──
 
-    // Product belongs to a category
+    public function store(): BelongsTo
+    {
+        return $this->belongsTo(Store::class);
+    }
+
     public function category(): BelongsTo
     {
         return $this->belongsTo(Category::class);
     }
 
-    // Product kay supplied by a supplier
     public function supplier(): BelongsTo
     {
         return $this->belongsTo(Supplier::class);
     }
 
-    // Product kay pwedeng daghan transactions (sales, restocks, adjustments)
     public function transactions(): HasMany
     {
         return $this->hasMany(Transaction::class);
     }
 
-    // ── Computed/Virtual Attributes ──
+    // ── tingi helpers ──
 
-    // Get ang stock status - critical, low, or active
-    // Used para sa UI alerts og inventory management
+    public function hasTingi(): bool
+    {
+        return $this->pieces_per_pack > 1 && (float) $this->tingi_price > 0;
+    }
+
+    // how many stock units one sold item takes
+    public function piecesFor(bool $isTingi): int
+    {
+        return $isTingi ? 1 : max(1, (int) $this->pieces_per_pack);
+    }
+
+    // what one sold item cost you (a piece costs pack cost / pieces per pack)
+    public function costFor(bool $isTingi): float
+    {
+        $pack = (float) $this->cost_price;
+        return $isTingi && $this->pieces_per_pack > 1 ? round($pack / $this->pieces_per_pack, 4) : $pack;
+    }
+
+    public function priceFor(bool $isTingi): float
+    {
+        return $isTingi && $this->hasTingi() ? (float) $this->tingi_price : (float) $this->unit_price;
+    }
+
+    // "3 packs + 4 sticks" / "12 pcs"
+    public function stockLabel(): string
+    {
+        if (!$this->track_stock) {
+            return $this->is_available ? 'Available' : 'Sold out';
+        }
+        $qty = (int) $this->stock_quantity;
+        if ($this->pieces_per_pack > 1) {
+            $packs = intdiv(max(0, $qty), $this->pieces_per_pack);
+            $loose = max(0, $qty) % $this->pieces_per_pack;
+            $parts = [];
+            if ($packs) $parts[] = $packs . ' ' . Str::plural($this->pack_unit ?: 'pack', $packs);
+            if ($loose || !$packs) $parts[] = $loose . ' ' . ($this->unit ?: 'pcs');
+            return implode(' + ', $parts);
+        }
+        return $qty . ' ' . ($this->unit ?: 'pcs');
+    }
+
+    // critical / low / active, used for colours and the low stock list
     public function getStatusAttribute(): string
     {
-        // Critical: walay stock o very low
+        if (!$this->track_stock) return $this->is_available ? 'active' : 'critical';
         if ($this->stock_quantity <= 0) return 'critical';
-        // Critical: below 50% ang restock threshold
         if ($this->stock_quantity <= ($this->restock_threshold * 0.5)) return 'critical';
-        // Low: below restock threshold
         if ($this->stock_quantity <= $this->restock_threshold) return 'low';
-        // Active: healthy stock level
         return 'active';
     }
 
-    // Get ang units sold in last 30 days
-    // Used para ma-track ang sales velocity sa product
-    public function getSoldLast30Attribute(): int
+    public function getPhotoUrlAttribute(): ?string
     {
-        return $this->transactions()
-            ->where('type', 'sale')
-            ->where('transacted_at', '>=', now()->subDays(30))
-            ->sum('quantity') * -1;  // Multiply by -1 because sales are negative qty
+        return $this->photo_path ? route('products.photo', ['product' => $this->id, 'v' => substr(md5($this->photo_path), 0, 8)]) : null;
     }
-
-    // Append computed attributes sa model output
-    protected $appends = ['status'];
 }

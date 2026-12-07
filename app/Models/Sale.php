@@ -14,12 +14,16 @@ class Sale extends Model
 {
     // Mass assignable attributes
     protected $fillable = [
+        'store_id',      // Which store
         'user_id',       // Who made the sale
         'total_amount',  // Total amount of the sale
         'amount_given',  // Cash amount given by customer (kung cash payment)
         'change_amount', // Change to give back
         'payment_type',  // 'paid' (cash) o 'utang' (credit)
         'utang_id',      // Link to utang record kung credit
+        'cost_total',    // What the sold items cost (for profit)
+        'voided_at',     // When a mistaken sale was cancelled
+        'void_reason',
     ];
 
     // Type casting para sa decimal precision
@@ -27,6 +31,8 @@ class Sale extends Model
         'total_amount'  => 'decimal:2',
         'amount_given'  => 'decimal:2',
         'change_amount' => 'decimal:2',
+        'cost_total'    => 'decimal:2',
+        'voided_at'     => 'datetime',
     ];
 
     // ── Relationships ──
@@ -41,6 +47,11 @@ class Sale extends Model
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
+    }
+
+    public function store(): BelongsTo
+    {
+        return $this->belongsTo(Store::class);
     }
 
     // A sale kay linked to utang record (if credit sale)
