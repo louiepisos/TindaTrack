@@ -38,6 +38,15 @@ cp .env.example .env
 > copy .env.example .env
 > ```
 
+Open `.env` and fill in these two lines (letters and numbers only):
+
+```
+POSTGRES_PASSWORD=   the database password, you choose
+OWNER_PASSWORD=      the password of the owner account, you choose
+```
+
+Never commit `.env`.
+
 ---
 
 ## Step 3 — Start TindaTrack (ONE COMMAND)
@@ -76,10 +85,8 @@ http://localhost:8000
 
 ## Login Credentials
 
-| Account | Email | Password |
-|---|---|---|
-| Admin | admin@tindatrack.ph | password |
-| Demo | demo@tindatrack.ph | password |
+- Owner: `admin@tindatrack.ph` and the `OWNER_PASSWORD` from your `.env`
+- Tindera: the owner adds her on the Staff page, then she logs in with her name and PIN
 
 ---
 
@@ -128,7 +135,7 @@ Then connect to server:
 - Port: `5432`
 - Database: `tindatrack`
 - Username: `postgres`
-- Password: `tindatrack123`
+- Password: the `POSTGRES_PASSWORD` from your `.env`
 
 ---
 
