@@ -3,60 +3,98 @@
 namespace App\Http\Controllers\Auth;
 
 use App\Http\Controllers\Controller;
+use App\Models\User;
+use App\Support\PinGuard;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
-use Inertia\Response;
 
 // AuthController - nag-handle sa login og logout operations
-// Ang responsibilities:
-// 1. Ipakita ang login form
-// 2. Validate og mag-authenticate sa credentials
-// 3. Mag-logout og i-clear ang session
+// owner: email + password, goes to the dashboard
+// tindera: picks her name, types her 4 digit pin, goes to the POS
 
 class AuthController extends Controller
 {
     // Ipakita ang login page sa user
-    public function showLogin(): Response
+    public function showLogin(Request $request)
     {
-        return Inertia::render('Auth/Login');
+        if ($request->user()) {
+            return redirect()->route($request->user()->homeRoute());
+        }
+
+        return Inertia::render('Auth/Login', [
+            // pins are hashed, so she picks her name first
+            'staff' => User::with('store')
+                ->where('role', 'tindera')
+                ->where('is_active', true)
+                ->whereNotNull('pin')
+                ->orderBy('name')
+                ->get()
+                ->map(fn ($u) => [
+                    'id'    => $u->id,
+                    'name'  => $u->name,
+                    'store' => $u->store?->name,
+                    'emoji' => $u->store?->emoji ?? '👤',
+                ]),
+        ]);
     }
 
-    // Handle ang login form submission
-    // Nag-verify sa email og password, then nag-create og session kung valid
+    // Owner login
     public function login(Request $request)
     {
-        // Validate ang credentials - email og password kay required fields
-        $credentials = $request->validate([
+        $data = $request->validate([
             'email'    => ['required', 'email'],
-            'password' => ['required'],
+            'password' => ['required', 'string'],
         ]);
 
-        // tryan ang Auth::attempt - kung successful, mag-create sa session
-        // Ang 'remember' flag kay nag-extend sa session duration
-        if (Auth::attempt($credentials, $request->boolean('remember'))) {
-            // Regenerate ang session ID para sa security (prevent session fixation)
+        // limit guesses per account, not per IP address (that can be faked)
+        $key = 'owner-login:' . sha1(Str::lower($data['email']));
+        if (RateLimiter::tooManyAttempts($key, 10)) {
+            $minutes = max(1, (int) ceil(RateLimiter::availableIn($key) / 60));
+            throw ValidationException::withMessages(['email' => "Too many tries. Wait {$minutes} min."]);
+        }
+        RateLimiter::hit($key, 10 * 60);
+
+        // only active owners, a tindera has no password
+        if (Auth::attempt([...$data, 'role' => 'owner', 'is_active' => true], $request->boolean('remember'))) {
+            RateLimiter::clear($key);
             $request->session()->regenerate();
-            // Mag-redirect sa dashboard or intended page
             return redirect()->intended(route('dashboard'));
         }
 
-        // Kung login failed, mag-return with error message
-        return back()->withErrors([
-            'email' => 'These credentials do not match our records.',
-        ])->onlyInput('email');
+        throw ValidationException::withMessages(['email' => 'Wrong email or password.']);
+    }
+
+    // Tindera login
+    public function loginPin(Request $request)
+    {
+        $data = $request->validate([
+            'user_id' => ['required', 'integer'],
+            'pin'     => ['required', 'digits:4'],
+        ]);
+
+        $user = User::where('role', 'tindera')->where('is_active', true)->find($data['user_id']);
+        if (!$user) {
+            throw ValidationException::withMessages(['pin' => 'This account is not active. Ask the owner.']);
+        }
+        PinGuard::check($user, $data['pin']);
+
+        Auth::login($user);
+        $request->session()->regenerate();
+
+        return redirect()->route('pos');
     }
 
     // Logout ang user - mag-clear sa tanan nga session data
     public function logout(Request $request)
     {
-        // Mag-logout sa user from auth facade
         Auth::logout();
-        // Invalidate ang current session
         $request->session()->invalidate();
-        // Regenerate session token para sa security
         $request->session()->regenerateToken();
-        // Redirect balik sa login page
+
         return redirect()->route('login');
     }
 }

@@ -2,103 +2,96 @@
 
 namespace App\Http\Controllers;
 
-use Inertia\Inertia;
 use App\Models\Product;
-use App\Models\Category;
-use App\Models\Supplier;
 use App\Models\Sale;
-use Carbon\Carbon;
+use App\Models\Store;
+use App\Models\User;
+use App\Models\UtangPayment;
+use Inertia\Inertia;
 
-// DashboardController - ga display sa business metrics at overview
-// ga compile sa mga importante nga KPIs (Key Performance Indicator) para sa business dashboard
-
+// DashboardController - the owner's view of today: sales and profit per store,
+// what is running low, and which staff were active. voided sales never count
 class DashboardController extends Controller
 {
-    // ga pakita sa dashboard with all stats og recent products
-    // Diri ga calculate ang:
-    // - Total products, low stock, categories, suppliers
-    // - Revenue (total at today)
-    // - Profit margin
-    // - Recent products na may active inventory
     public function index()
     {
-        // ga count sa total active products
-        $totalProducts = Product::count();
-        // ga count sa gamay na ang stock (less than o equal to 10 units)
-        $lowStock      = Product::where('stock_quantity', '<=', 10)->count();
-        // Total number sa categories
-        $categories    = Category::count();
-        // Total number sa suppliers
-        $suppliers     = Supplier::count();
+        $today = Sale::valid()
+            ->where('created_at', '>=', today())
+            ->groupBy('store_id')
+            ->selectRaw("
+                store_id,
+                COUNT(*) as sales,
+                SUM(total_amount) as total,
+                SUM(CASE WHEN payment_type = 'utang' THEN total_amount ELSE 0 END) as utang,
+                SUM(total_amount - COALESCE(cost_total, 0)) as profit
+            ")
+            ->toBase()->get()->keyBy('store_id');
 
-        // ga kuha sa total revenue from all sales
-        $totalRevenue = Sale::sum('total_amount');
-        // ga calculate sa revenue for today only
-        $todayRevenue = Sale::whereDate('created_at', Carbon::today())->sum('total_amount');
+        // money received today for old and new utang (money given back is below zero)
+        $payments = UtangPayment::join('utang', 'utang.id', '=', 'utang_payments.utang_id')
+            ->where('utang_payments.created_at', '>=', today())
+            ->groupBy('utang.store_id')
+            ->selectRaw('utang.store_id, SUM(utang_payments.amount) as paid')
+            ->pluck('paid', 'store_id');
 
-        // Initialize cost variables - gagamiton para mag-compute sa profit
-        $totalCost = 0;
-        $todayCost = 0;
+        // a deactivated store still shows on a day it sold something
+        $stores = Store::orderBy('id')->get()
+            ->filter(fn ($s) => $s->is_active || $today->has($s->id))
+            ->map(fn ($s) => [
+                'id'         => $s->id,
+                'name'       => $s->name,
+                'emoji'      => $s->emoji,
+                'color'      => $s->color,
+                'sales'      => (int) ($today[$s->id]->sales ?? 0),
+                'total'      => round((float) ($today[$s->id]->total ?? 0), 2),
+                'utang'      => round((float) ($today[$s->id]->utang ?? 0), 2),
+                'profit'     => round((float) ($today[$s->id]->profit ?? 0), 2),
+                'utang_paid' => round((float) ($payments[$s->id] ?? 0), 2),
+            ])->values();
 
-        // Loop through all sales para makuha ang total cost (cost price * quantity)
-        $allSales = Sale::with('items.product')->get();
-        foreach ($allSales as $sale) {
-            foreach ($sale->items as $item) {
-                $totalCost += ($item->product->cost_price ?? 0) * $item->quantity;
-            }
-        }
-
-        // Loop through today's sales para sa cost calculation
-        $todaySales = Sale::with('items.product')->whereDate('created_at', Carbon::today())->get();
-        foreach ($todaySales as $sale) {
-            foreach ($sale->items as $item) {
-                $todayCost += ($item->product->cost_price ?? 0) * $item->quantity;
-            }
-        }
-
-        // Calculate profit = revenue - cost
-        $totalProfit = $totalRevenue - $totalCost;
-        $todayProfit = $todayRevenue - $todayCost;
-        // Calculate profit margin percentage
-        $profitMargin = $totalRevenue > 0 ? round(($totalProfit / $totalRevenue) * 100, 1) : 0;
-
-        // Ga kuha sa recent products na active og naay stock
-        // Ga sort by updated_at para makita ang recently modified items
-        $recentProducts = Product::with('category')
+        $low = Product::with('store')
             ->where('is_active', true)
-            ->where('stock_quantity', '>', 0)
-            ->orderBy('updated_at', 'desc')
-            ->get()
-            // Map/transform ang data para sa frontend display
-            ->map(fn($p) => [
-                'id'              => $p->id,
-                'name'            => $p->name,
-                'emoji'           => $p->emoji,
-                'sku'             => $p->sku,
-                'unit_price'      => $p->unit_price,
-                'cost_price'      => $p->cost_price,
-                'tingi_price'     => $p->tingi_price,
-                'pieces_per_pack' => $p->pieces_per_pack,
-                'stock_quantity'  => $p->stock_quantity,
-                'restock_threshold' => $p->restock_threshold,
-                'category'        => $p->category,
-                'category_id'     => $p->category_id,
-            ]);
+            ->whereHas('store', fn ($q) => $q->where('is_active', true))
+            ->where(fn ($q) => $q
+                ->where('is_available', false)
+                ->orWhere(fn ($w) => $w->where('track_stock', true)->whereColumn('stock_quantity', '<=', 'restock_threshold')));
 
-        // Render ang dashboard page with all data
         return Inertia::render('Dashboard', [
-            'stats' => [
-                'totalProducts' => $totalProducts,
-                'lowStock'      => $lowStock,
-                'categories'    => $categories,
-                'suppliers'     => $suppliers,
-                'totalRevenue'  => round($totalRevenue, 2),
-                'todayRevenue'  => round($todayRevenue, 2),
-                'totalProfit'   => round($totalProfit, 2),
-                'todayProfit'   => round($todayProfit, 2),
-                'profitMargin'  => $profitMargin,
+            'date'         => now()->format('l, F j'),
+            'stores_today' => $stores,
+            'all'          => [
+                'sales'      => $stores->sum('sales'),
+                'total'      => round($stores->sum('total'), 2),
+                'utang'      => round($stores->sum('utang'), 2),
+                'profit'     => round($stores->sum('profit'), 2),
+                'utang_paid' => round($stores->sum('utang_paid'), 2),
             ],
-            'recentProducts' => $recentProducts,
+            'lowCount'     => (clone $low)->count(),
+            'lowStock'     => $low->orderBy('stock_quantity')->orderBy('name')->limit(30)->get()->map(fn ($p) => [
+                'id'     => $p->id,
+                'name'   => $p->name,
+                'emoji'  => $p->emoji,
+                'store'  => $p->store->emoji . ' ' . $p->store->name,
+                'stock'  => $p->stockLabel(),
+                'status' => $p->status,
+            ]),
+            'staff'        => User::with('store')
+                ->where('role', 'tindera')
+                ->where('is_active', true)
+                ->withCount(['sales as sales_today' => fn ($q) => $q->valid()->where('created_at', '>=', today())])
+                ->withSum(['sales as total_today' => fn ($q) => $q->valid()->where('created_at', '>=', today())], 'total_amount')
+                ->get()
+                ->sortByDesc(fn ($u) => $u->last_seen_at?->timestamp ?? 0)
+                ->values()
+                ->map(fn ($u) => [
+                    'id'        => $u->id,
+                    'name'      => $u->name,
+                    'store'     => $u->store ? $u->store->emoji . ' ' . $u->store->name : 'No store yet',
+                    'online'    => (bool) $u->last_seen_at?->gt(now()->subMinutes(5)),
+                    'last_seen' => $u->last_seen_at?->diffForHumans() ?? 'Never logged in',
+                    'sales'     => (int) $u->sales_today,
+                    'total'     => round((float) $u->total_today, 2),
+                ]),
         ]);
     }
 }

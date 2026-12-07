@@ -32,6 +32,9 @@ class CategorySeeder extends Seeder
             ['name' => 'Condiments',    'emoji' => '🧂', 'color' => 'muted',  'description' => 'Soy sauce, vinegar, cooking oil, and seasonings.'],
             // Household - tissue, detergent, cleaning supplies
             ['name' => 'Household',     'emoji' => '🧻', 'color' => 'blue',   'description' => 'Tissue, detergent, and cleaning supplies.'],
+            // Karinderya food
+            ['name' => 'Ulam',          'emoji' => '🍲', 'color' => 'green',  'description' => 'Cooked dishes, counted by serving.'],
+            ['name' => 'Kanin',         'emoji' => '🍚', 'color' => 'muted',  'description' => 'Rice and extra rice.'],
         ];
 
         // Loop through each category and mag-create sa database

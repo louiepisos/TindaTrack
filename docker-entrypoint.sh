@@ -20,7 +20,7 @@ fi
 echo "🗄️ Running migrations..."
 php artisan migrate --no-interaction --force
 
-# Run seeders (only if database is empty)
+# Run seeders (DatabaseSeeder stops by itself when there is already data)
 echo "🌱 Seeding database..."
 php artisan db:seed --no-interaction --force
 

@@ -2,18 +2,14 @@
 
 namespace Tests\Feature;
 
-// use Illuminate\Foundation\Testing\RefreshDatabase;
-use Tests\TestCase;
+use Tests\StoreTestCase;
 
-class ExampleTest extends TestCase
+class ExampleTest extends StoreTestCase
 {
-    /**
-     * A basic test example.
-     */
-    public function test_the_application_returns_a_successful_response(): void
+    public function test_the_first_page_depends_on_who_is_logged_in(): void
     {
-        $response = $this->get('/');
-
-        $response->assertStatus(200);
+        $this->get('/')->assertRedirect('/login');
+        $this->actingAs($this->owner)->get('/')->assertRedirect('/dashboard');
+        $this->actingAs($this->tindera)->get('/')->assertRedirect('/pos');
     }
 }

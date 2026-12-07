@@ -24,6 +24,11 @@ services:
       - DB_PASSWORD=126636110059
       - SESSION_DRIVER=database
       - CACHE_DRIVER=file
+      # first owner password, only used on an empty database (empty = see the log of the first start)
+      - OWNER_PASSWORD=${OWNER_PASSWORD:-}
+    volumes:
+      # product photos stay when the app is rebuilt
+      - app_files:/var/www/html/storage/app
     depends_on:
       postgres:
         condition: service_healthy
@@ -68,6 +73,7 @@ services:
 
 volumes:
   postgres_data:
+  app_files:
 
 networks:
   tindatrack_network:

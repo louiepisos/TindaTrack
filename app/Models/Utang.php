@@ -22,7 +22,7 @@ class Utang extends Model
         'contact_number', // Phone number para sa follow-up
         'total_amount',   // Total amount of credit extended
         'paid_amount',    // Amount already paid
-        'status',         // unpaid, partial, or paid
+        'status',         // unpaid, partial, paid, or voided (the sale was cancelled)
         'user_id',        // Who created ang utang record
         'notes',          // Additional notes
     ];
@@ -31,6 +31,7 @@ class Utang extends Model
     protected $casts = [
         'total_amount' => 'decimal:2',
         'paid_amount'  => 'decimal:2',
+        'store_id'     => 'integer',
     ];
 
     // ── Relationships ──
@@ -63,6 +64,7 @@ class Utang extends Model
     // Get ang remaining balance (still owed)
     public function getRemainingAttribute(): float
     {
-        return $this->total_amount - $this->paid_amount;
+        if ($this->status === 'voided') return 0;
+        return round($this->total_amount - $this->paid_amount, 2);
     }
 }

@@ -20,15 +20,23 @@ return Application::configure(basePath: dirname(__DIR__))
         //  nag-enable sa Inertia.js functionality
         $middleware->web(append: [
             \App\Http\Middleware\HandleInertiaRequests::class,
+            \App\Http\Middleware\EnsureActive::class,
         ]);
         // 'owner' = pages only the owner may open
         $middleware->alias([
             'owner' => \App\Http\Middleware\EnsureOwner::class,
+            // 'store' = pages that need an open store
+            'store' => \App\Http\Middleware\EnsureStore::class,
         ]);
         // behind ngrok / a hosting proxy the real scheme is https (needed for the phone camera)
         $middleware->trustProxies(at: '*');
     })
     // Configure exception handling
     ->withExceptions(function (Exceptions $exceptions) {
-        // Pwede mag-add og custom exception handling dito
+        // page was open too long: go back with a message, not an error screen
+        $exceptions->respond(function ($response) {
+            return $response->getStatusCode() === 419
+                ? back(303)->with('error', 'The page was open too long. Please try again.')
+                : $response;
+        });
     })->create();

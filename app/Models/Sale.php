@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -22,7 +23,9 @@ class Sale extends Model
         'payment_type',  // 'paid' (cash) o 'utang' (credit)
         'utang_id',      // Link to utang record kung credit
         'cost_total',    // What the sold items cost (for profit)
+        'client_key',    // Made by the POS, so one cart sent twice is saved once
         'voided_at',     // When a mistaken sale was cancelled
+        'voided_by',
         'void_reason',
     ];
 
@@ -31,9 +34,22 @@ class Sale extends Model
         'total_amount'  => 'decimal:2',
         'amount_given'  => 'decimal:2',
         'change_amount' => 'decimal:2',
-        'cost_total'    => 'decimal:2',
+        'cost_total'    => 'decimal:4',
         'voided_at'     => 'datetime',
+        'store_id'      => 'integer',
+        'user_id'       => 'integer',
     ];
+
+    // sales that count in revenue and profit
+    public function scopeValid(Builder $query): void
+    {
+        $query->whereNull('sales.voided_at');
+    }
+
+    public function receiptNo(): string
+    {
+        return 'SALE-' . str_pad((string) $this->id, 6, '0', STR_PAD_LEFT);
+    }
 
     // ── Relationships ──
 
@@ -47,6 +63,11 @@ class Sale extends Model
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
+    }
+
+    public function voidedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'voided_by');
     }
 
     public function store(): BelongsTo

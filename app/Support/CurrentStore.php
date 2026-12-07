@@ -8,22 +8,20 @@ use App\Models\Store;
 // a tindera always works in her own store; the owner picks one (kept in the session)
 class CurrentStore
 {
+    // null = no open store (a tindera without a store, or her store was deactivated)
     public static function id(): ?int
     {
         $user = auth()->user();
         if (!$user) {
             return null;
         }
-        if (!$user->isOwner()) {
-            return $user->store_id;
+
+        $wanted = (int) ($user->isOwner() ? session('store_id') : $user->store_id);
+        if ($wanted && Store::whereKey($wanted)->where('is_active', true)->exists()) {
+            return $wanted;
         }
 
-        $chosen = (int) session('store_id');
-        if ($chosen && Store::whereKey($chosen)->where('is_active', true)->exists()) {
-            return $chosen;
-        }
-
-        return Store::where('is_active', true)->orderBy('id')->value('id');
+        return $user->isOwner() ? Store::where('is_active', true)->orderBy('id')->value('id') : null;
     }
 
     public static function get(): ?Store
@@ -36,7 +34,10 @@ class CurrentStore
     public static function guard(?int $storeId): void
     {
         $user = auth()->user();
-        if ($user && !$user->isOwner() && $storeId !== null && $storeId !== $user->store_id) {
+        if ($user && $user->isOwner()) {
+            return;
+        }
+        if (!$user || !$storeId || $storeId !== self::id()) {
             abort(403, 'That belongs to another store.');
         }
     }

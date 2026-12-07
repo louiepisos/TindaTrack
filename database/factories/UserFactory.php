@@ -30,7 +30,21 @@ class UserFactory extends Factory
             'email_verified_at' => now(),
             'password' => static::$password ??= Hash::make('password'),
             'remember_token' => Str::random(10),
+            'role' => 'owner',
+            'is_active' => true,
         ];
+    }
+
+    // a tindera has a store and a pin, no email or password
+    public function tindera(?int $storeId, string $pin = '1234'): static
+    {
+        return $this->state(fn () => [
+            'role' => 'tindera',
+            'store_id' => $storeId,
+            'pin' => $pin,
+            'email' => null,
+            'password' => null,
+        ]);
     }
 
     /**

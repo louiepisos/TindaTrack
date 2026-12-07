@@ -33,7 +33,8 @@ class Product extends Model
 
     protected $casts = [
         'unit_price'        => 'decimal:2',
-        'cost_price'        => 'decimal:2',
+        'cost_price'        => 'decimal:4',
+        'store_id'          => 'integer',
         'tingi_price'       => 'decimal:2',
         'pieces_per_pack'   => 'integer',
         'stock_quantity'    => 'integer',
@@ -56,8 +57,13 @@ class Product extends Model
                 $p->sku = 'PRD-' . strtoupper(Str::random(6));
             }
             if (empty($p->quick_code)) {
-                $p->quick_code = (int) static::withTrashed()->where('store_id', $p->store_id)->max('quick_code') + 1;
+                $p->quick_code = (int) static::where('store_id', $p->store_id)->max('quick_code') + 1;
             }
+        });
+
+        // a deleted product gives its codes back, so the same item can be added again
+        static::deleted(function (Product $p) {
+            $p->forceFill(['sku' => $p->sku . '-DEL' . $p->id, 'barcode' => null, 'quick_code' => null])->saveQuietly();
         });
     }
 
@@ -111,9 +117,8 @@ class Product extends Model
     // "3 packs + 4 sticks" / "12 pcs"
     public function stockLabel(): string
     {
-        if (!$this->track_stock) {
-            return $this->is_available ? 'Available' : 'Sold out';
-        }
+        if (!$this->is_available) return 'Sold out';
+        if (!$this->track_stock) return 'Available';
         $qty = (int) $this->stock_quantity;
         if ($this->pieces_per_pack > 1) {
             $packs = intdiv(max(0, $qty), $this->pieces_per_pack);
@@ -129,7 +134,8 @@ class Product extends Model
     // critical / low / active, used for colours and the low stock list
     public function getStatusAttribute(): string
     {
-        if (!$this->track_stock) return $this->is_available ? 'active' : 'critical';
+        if (!$this->is_available) return 'critical';
+        if (!$this->track_stock) return 'active';
         if ($this->stock_quantity <= 0) return 'critical';
         if ($this->stock_quantity <= ($this->restock_threshold * 0.5)) return 'critical';
         if ($this->stock_quantity <= $this->restock_threshold) return 'low';

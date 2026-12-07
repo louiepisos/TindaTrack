@@ -28,7 +28,7 @@ class SaleItem extends Model
         'is_tingi'    => 'boolean',        // Per piece or per pack
         'unit_price'  => 'decimal:2',
         'total_price' => 'decimal:2',
-        'cost_price'  => 'decimal:2',
+        'cost_price'  => 'decimal:4',
     ];
 
     // ── Relationships ──

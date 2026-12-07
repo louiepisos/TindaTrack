@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 
@@ -29,6 +30,7 @@ class User extends Authenticatable
             'password'          => 'hashed',
             'pin'               => 'hashed',
             'is_active'         => 'boolean',
+            'store_id'          => 'integer',
         ];
     }
 
@@ -37,8 +39,32 @@ class User extends Authenticatable
         return $this->belongsTo(Store::class);
     }
 
+    public function sales(): HasMany
+    {
+        return $this->hasMany(Sale::class);
+    }
+
+    // anything that is not exactly 'owner' gets no owner access
     public function isOwner(): bool
     {
-        return $this->role !== 'tindera';
+        return $this->role === 'owner';
+    }
+
+    // the first page after login
+    public function homeRoute(): string
+    {
+        return $this->isOwner() ? 'dashboard' : 'pos';
+    }
+
+    // the owner can cancel any sale, a tindera only her own from today
+    public function canVoid(Sale $sale): bool
+    {
+        if ($sale->voided_at) return false;
+        if ($this->isOwner()) return true;
+
+        return config('tindatrack.tindera_can_void')
+            && $sale->user_id === $this->id
+            && $sale->store_id === $this->store_id
+            && $sale->created_at->isToday();
     }
 }

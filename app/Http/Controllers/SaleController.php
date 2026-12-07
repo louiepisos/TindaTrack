@@ -3,142 +3,159 @@
 namespace App\Http\Controllers;
 
 use App\Models\Sale;
-use App\Models\SaleItem;
-use App\Models\Utang;
-use App\Models\UtangItem;
-use App\Models\Product;
+use App\Support\Cents;
+use App\Support\CurrentStore;
+use App\Support\SaleRecorder;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 
-// SaleController - ga handle sa POS (Point of Sale) transactions
-// Naga record sa sales, nag-decrement sa stock, og nag-create og utang records
+// SaleController - sale history, saving a sale and voiding a mistake
+// the computing is in App\Support\SaleRecorder
 
 class SaleController extends Controller
 {
-    // Ipakita ang complete sale history with revenue summaries
-    public function index()
+    // owner: every sale of the store. tindera: only her own sales from today
+    public function index(Request $request)
     {
-        $sales = Sale::with(['items.product', 'user', 'utang'])
-            ->latest()
-            ->get()
-            ->map(fn($s) => [
-                'id'           => $s->id,
-                'receipt_no'   => 'SALE-' . str_pad($s->id, 6, '0', STR_PAD_LEFT),
-                'payment_type' => $s->payment_type,
-                'total_amount' => $s->total_amount,
-                'amount_given' => $s->amount_given,
-                'change_amount'=> $s->change_amount,
-                'customer'     => $s->utang?->customer_name ?? null,
-                'cashier'      => $s->user?->name ?? 'Unknown',
-                'created_at'   => $s->created_at->format('M d, Y g:i A'),
-                'items_count'  => $s->items->sum('quantity'),
-                'items'        => $s->items->map(fn($i) => [
-                    'product'   => $i->product?->name ?? 'Deleted Product',
-                    'emoji'     => $i->product?->emoji ?? '📦',
-                    'quantity'  => $i->quantity,
-                    'is_tingi'  => $i->is_tingi,
-                    'unit_price'=> $i->unit_price,
-                    'total'     => $i->total_price,
-                ]),
-            ]);
+        $user = $request->user();
+        $filter = $request->validate([
+            'from' => 'nullable|date_format:Y-m-d',
+            'to'   => 'nullable|date_format:Y-m-d',
+            'type' => 'nullable|in:all,paid,utang,voided',
+            'q'    => 'nullable|string|max:100',
+        ]);
 
-        // Revenue summary
-        $totalRevenue = Sale::where('payment_type', 'paid')->sum('total_amount');
-        $totalUtang   = Sale::where('payment_type', 'utang')->sum('total_amount');
-        $todayRevenue = Sale::where('payment_type', 'paid')
-            ->whereDate('created_at', today())
-            ->sum('total_amount');
+        $from = $user->isOwner() && !empty($filter['from']) ? Carbon::parse($filter['from']) : today();
+        $to = $user->isOwner() && !empty($filter['to']) ? Carbon::parse($filter['to']) : today();
+
+        $inRange = Sale::where('sales.store_id', CurrentStore::id())
+            ->where('sales.created_at', '>=', $from->copy()->startOfDay())
+            ->where('sales.created_at', '<', $to->copy()->addDay()->startOfDay())
+            ->when(!$user->isOwner(), fn ($q) => $q->where('sales.user_id', $user->id));
+
+        $sums = (clone $inRange)->valid()->selectRaw("
+            COUNT(*) as sales,
+            COALESCE(SUM(CASE WHEN payment_type = 'paid' THEN total_amount ELSE 0 END), 0) as cash,
+            COALESCE(SUM(CASE WHEN payment_type = 'utang' THEN total_amount ELSE 0 END), 0) as utang,
+            COALESCE(SUM(total_amount - COALESCE(cost_total, 0)), 0) as profit
+        ")->toBase()->first();
+
+        $type = $filter['type'] ?? 'all';
+        $search = trim($filter['q'] ?? '');
+        $receipt = (int) preg_replace('/\D/', '', $search);
+
+        $sales = (clone $inRange)
+            ->with(['items.product', 'user', 'utang', 'voidedBy'])
+            ->when($type === 'voided', fn ($q) => $q->whereNotNull('voided_at'))
+            ->when(in_array($type, ['paid', 'utang']), fn ($q) => $q->valid()->where('payment_type', $type))
+            ->when($search !== '', fn ($q) => $q->where(fn ($w) => $w
+                ->where('id', $receipt)
+                ->orWhereHas('utang', fn ($u) => $u->whereRaw('LOWER(customer_name) LIKE ?', ['%' . mb_strtolower($search) . '%']))))
+            ->latest('id')
+            ->paginate(50)
+            ->withQueryString()
+            ->through(fn (Sale $s) => $this->payload($s, $user));
 
         return Inertia::render('Sales/Index', [
-            'sales' => $sales,
+            'sales'   => $sales,
+            'filter'  => ['from' => $from->toDateString(), 'to' => $to->toDateString(), 'type' => $type, 'q' => $search],
+            'today'   => today()->toDateString(),
             'summary' => [
-                'totalRevenue' => (float) $totalRevenue,
-                'totalUtang'   => (float) $totalUtang,
-                'todayRevenue' => (float) $todayRevenue,
-                'totalSales'   => Sale::count(),
-            ]
+                'sales'  => (int) $sums->sales,
+                'cash'   => (float) $sums->cash,
+                'utang'  => (float) $sums->utang,
+                'profit' => $user->isOwner() ? round((float) $sums->profit, 2) : null,
+            ],
         ]);
+    }
+
+    private function payload(Sale $s, $user): array
+    {
+        return [
+            'id'            => $s->id,
+            'receipt_no'    => $s->receiptNo(),
+            'payment_type'  => $s->payment_type,
+            'total_amount'  => (float) $s->total_amount,
+            'amount_given'  => (float) $s->amount_given,
+            'change_amount' => (float) $s->change_amount,
+            'profit'        => $user->isOwner() && $s->cost_total !== null ? round($s->total_amount - $s->cost_total, 2) : null,
+            'customer'      => $s->utang?->customer_name,
+            'utang_paid'    => (float) ($s->utang?->paid_amount ?? 0),
+            'cashier'       => $s->user?->name ?? 'Unknown',
+            'created_at'    => $s->created_at->format('M d, Y g:i A'),
+            'items_count'   => (int) $s->items->sum('quantity'),
+            'can_void'      => $user->canVoid($s),
+            'voided'        => $s->voided_at ? [
+                'at'     => $s->voided_at->format('M d, Y g:i A'),
+                'by'     => $s->voidedBy?->name ?? 'Unknown',
+                'reason' => $s->void_reason,
+            ] : null,
+            'items'         => $s->items->map(fn ($i) => [
+                'id'         => $i->id,
+                'name'       => $i->name ?? $i->product?->name ?? 'Deleted Product',
+                'emoji'      => $i->product?->emoji ?? '🧾',
+                'quantity'   => $i->quantity,
+                'is_tingi'   => $i->is_tingi,
+                'unit_price' => (float) $i->unit_price,
+                'total'      => (float) $i->total_price,
+            ]),
+        ];
     }
 
     // Store ang bag ong sale transaction
     public function store(Request $request)
     {
-        $request->validate([
-            'items'               => 'required|array|min:1',
-            'items.*.product_id'  => 'required|exists:products,id',
-            'items.*.quantity'    => 'required|integer|min:1',
-            'items.*.is_tingi'    => 'boolean',
-            'items.*.unit_price'  => 'required|numeric|min:0',
-            'items.*.total_price' => 'required|numeric|min:0',
-            'total_amount'        => 'required|numeric|min:0',
-            'payment_type'        => 'required|in:paid,utang',
-            'amount_given'        => 'nullable|numeric|min:0',
-            'customer_name'       => 'nullable|string|max:255',
-            'contact_number'      => 'nullable|string|max:50',
+        $data = $request->validate([
+            'store_id'           => 'required|integer',
+            'client_key'         => 'nullable|string|max:40',
+            'items'              => 'required|array|min:1|max:200',
+            'items.*.product_id' => 'nullable|integer',
+            'items.*.name'       => 'required_without:items.*.product_id|nullable|string|max:100',
+            'items.*.price'      => 'required_without:items.*.product_id|nullable|numeric|decimal:0,2|min:0.01|max:999999',
+            'items.*.quantity'   => 'required|integer|min:1|max:9999',
+            'items.*.is_tingi'   => 'boolean',
+            'total_amount'       => 'required|numeric|min:0',
+            'payment_type'       => 'required|in:paid,utang',
+            'amount_given'       => 'required_if:payment_type,paid|nullable|numeric|decimal:0,2|min:0|max:9999999',
+            'customer_name'      => 'required_if:payment_type,utang|nullable|string|max:255',
+            'contact_number'     => 'nullable|string|max:50',
+        ], [
+            'amount_given.required_if'  => 'Type the cash the customer gave.',
+            'customer_name.required_if' => 'Type the name of the customer.',
         ]);
 
-        // Stock check BEFORE doing anything
-        foreach ($request->items as $item) {
-            $product = Product::find($item['product_id']);
-            if ($product->stock_quantity < $item['quantity']) {
-                return back()->withErrors([
-                    'stock' => "Not enough stock for \"{$product->name}\". Only {$product->stock_quantity} left!"
-                ]);
-            }
+        // the owner may have switched stores in another tab
+        if ((int) $data['store_id'] !== CurrentStore::id()) {
+            return back()->withErrors(['cart' => 'You are now in another store. Reload the page before selling.']);
         }
 
-        DB::transaction(function () use ($request) {
-            $utangId = null;
+        $sale = SaleRecorder::record($request->user(), CurrentStore::id(), $data);
 
-            if ($request->payment_type === 'utang') {
-                $utang = Utang::create([
-                    'customer_name'  => $request->customer_name ?? 'Unknown',
-                    'contact_number' => $request->contact_number,
-                    'total_amount'   => $request->total_amount,
-                    'paid_amount'    => 0,
-                    'status'         => 'unpaid',
-                    'user_id'        => auth()->id(),
-                ]);
+        return back()->with('sale', [
+            'id'           => $sale->id,
+            'receipt_no'   => $sale->receiptNo(),
+            'payment_type' => $sale->payment_type,
+            'total'        => (float) $sale->total_amount,
+            'change'       => (float) $sale->change_amount,
+            'customer'     => $sale->utang?->customer_name,
+        ]);
+    }
 
-                foreach ($request->items as $item) {
-                    UtangItem::create([
-                        'utang_id'    => $utang->id,
-                        'product_id'  => $item['product_id'],
-                        'quantity'    => $item['quantity'],
-                        'is_tingi'    => $item['is_tingi'] ?? false,
-                        'unit_price'  => $item['unit_price'],
-                        'total_price' => $item['total_price'],
-                    ]);
-                }
+    // Cancel a mistaken sale and return its stock
+    public function void(Request $request, Sale $sale)
+    {
+        CurrentStore::guard($sale->store_id);
+        $data = $request->validate(['reason' => 'required|string|max:255']);
 
-                $utangId = $utang->id;
-            }
+        if (!$sale->voided_at && !$request->user()->canVoid($sale)) {
+            abort(403, 'Ask the owner to void this sale.');
+        }
 
-            $sale = Sale::create([
-                'user_id'       => auth()->id(),
-                'total_amount'  => $request->total_amount,
-                'amount_given'  => $request->amount_given ?? 0,
-                'change_amount' => max(0, ($request->amount_given ?? 0) - $request->total_amount),
-                'payment_type'  => $request->payment_type,
-                'utang_id'      => $utangId,
-            ]);
+        $refund = SaleRecorder::void($sale, $request->user(), $data['reason']);
 
-            foreach ($request->items as $item) {
-                SaleItem::create([
-                    'sale_id'     => $sale->id,
-                    'product_id'  => $item['product_id'],
-                    'quantity'    => $item['quantity'],
-                    'is_tingi'    => $item['is_tingi'] ?? false,
-                    'unit_price'  => $item['unit_price'],
-                    'total_price' => $item['total_price'],
-                ]);
-
-                Product::where('id', $item['product_id'])
-                    ->decrement('stock_quantity', $item['quantity']);
-            }
-        });
-
-        return back()->with('success', 'Sale recorded successfully.');
+        return back()->with('success', $sale->receiptNo() . ' voided, stock returned. ' . ($refund > 0
+            ? 'Give back ' . Cents::label($refund) . ' to the customer.'
+            : 'No money to give back.'));
     }
 }

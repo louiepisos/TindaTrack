@@ -21,13 +21,24 @@ return new class extends Migration
             $table->timestamps();
         });
 
+        // a tindera only has a pin, no email or password
         Schema::table('users', function (Blueprint $table) {
-            $table->string('role', 20)->default('owner')->after('email');
+            $table->string('email')->nullable()->change();
+            $table->string('password')->nullable()->change();
+        });
+
+        // the default role is the one that can do less
+        Schema::table('users', function (Blueprint $table) {
+            $table->string('role', 20)->default('tindera')->after('email');
             $table->foreignId('store_id')->nullable()->after('role')->constrained('stores')->nullOnDelete();
             $table->string('pin')->nullable()->after('password');
             $table->boolean('is_active')->default(true)->after('pin');
             $table->timestamp('last_seen_at')->nullable();
         });
+
+        // accounts from before this were all owners, but the demo login is public so turn it off
+        DB::table('users')->where('email', '!=', 'demo@tindatrack.ph')->update(['role' => 'owner']);
+        DB::table('users')->where('email', 'demo@tindatrack.ph')->update(['is_active' => false]);
 
         // everything that already exists belongs to the first store
         DB::table('stores')->insert([
@@ -40,6 +51,7 @@ return new class extends Migration
         ]);
     }
 
+    // email and password stay nullable, staff without them may exist
     public function down(): void
     {
         Schema::table('users', function (Blueprint $table) {
