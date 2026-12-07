@@ -55,6 +55,11 @@ class SaleRecorder
             ->get()
             ->keyBy('id');
 
+        // look again: the same cart may have been saved while this one waited for the lock
+        if ($saved = self::alreadySaved($storeId, $key, $data)) {
+            return $saved;
+        }
+
         $lines = [];
         $pieces = [];
         $total = 0;

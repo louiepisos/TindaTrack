@@ -5,7 +5,9 @@ namespace Tests\Feature;
 use App\Models\Sale;
 use App\Models\User;
 use App\Models\Utang;
+use App\Support\SaleRecorder;
 use Carbon\Carbon;
+use Illuminate\Support\Facades\DB;
 use Tests\StoreTestCase;
 
 class SaleTest extends StoreTestCase
@@ -98,6 +100,29 @@ class SaleTest extends StoreTestCase
 
         // a changed cart with the same key is not silently dropped
         $this->sell($this->tindera, [['product_id' => $p->id, 'quantity' => 2]], 28, ['client_key' => 'abc'])->assertSessionHasErrors('cart');
+    }
+
+    public function test_the_last_piece_sent_twice_at_the_same_moment_is_one_sale(): void
+    {
+        $p = $this->noodles(['stock_quantity' => 1]);
+        $cart = [
+            'items' => [['product_id' => $p->id, 'quantity' => 1]], 'total_amount' => 14,
+            'amount_given' => 20, 'payment_type' => 'paid', 'client_key' => 'abc',
+        ];
+
+        // the copy is saved right after the first one looked for it
+        $copy = null;
+        DB::listen(function ($query) use (&$copy, $cart, $p) {
+            if ($copy === null && str_contains($query->sql, 'client_key')) {
+                $copy = false;
+                $copy = SaleRecorder::record($this->tindera, $p->store_id, $cart);
+            }
+        });
+        $sale = SaleRecorder::record($this->tindera, $p->store_id, $cart);
+
+        $this->assertSame($copy->id, $sale->id);
+        $this->assertSame(1, Sale::count());
+        $this->assertSame(0, $p->fresh()->stock_quantity);
     }
 
     public function test_misc_items_need_no_product_and_add_no_profit(): void
