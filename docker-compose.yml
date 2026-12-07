@@ -14,7 +14,8 @@ services:
     environment:
       - APP_NAME=TindaTrack
       - APP_ENV=local
-      - APP_DEBUG=true
+      # true shows technical details on error pages, only for fixing problems
+      - APP_DEBUG=false
       - APP_URL=http://localhost:8000
       - DB_CONNECTION=pgsql
       - DB_HOST=postgres
