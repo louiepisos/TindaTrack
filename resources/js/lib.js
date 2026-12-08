@@ -17,6 +17,9 @@ export const sameBarcode = (a, b) => {
     return clean(a) !== '' && clean(a) === clean(b)
 }
 
+// first "running low" number for newly counted stock: one fifth of it
+export const warnAt = (pieces) => Math.max(1, Math.round(Number(pieces || 0) / 5))
+
 // phone photos are several MB: make them small before uploading
 export async function shrinkPhoto(file, size = 600) {
     const image = await createImageBitmap(file)

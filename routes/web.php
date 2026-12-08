@@ -29,6 +29,7 @@ Route::middleware(['auth', 'store'])->group(function () {
     Route::get('/products/barcode/{barcode}', [ProductController::class, 'lookupByBarcode'])->name('products.barcode');
     Route::get('/products/{product}/photo', [ProductController::class, 'photo'])->name('products.photo');
     Route::post('/products/{product}/available', [ProductController::class, 'setAvailable'])->name('products.available'); // sold-out switch
+    Route::post('/products/{product}/low', [ProductController::class, 'setLow'])->name('products.low'); // "almost out", for the buying list
 
     // Sales
     Route::get('/sales', [SaleController::class, 'index'])->name('sales.index');
@@ -65,6 +66,7 @@ Route::middleware(['auth', 'owner'])->group(function () {
     // Products
     Route::middleware('store')->group(function () {
         Route::get('/products', [ProductController::class, 'index'])->name('products.index');
+        Route::get('/products/name/{barcode}', [ProductController::class, 'findName'])->name('products.name'); // name of a new barcode
         Route::post('/products', [ProductController::class, 'store'])->name('products.store');
         Route::put('/products/{product}', [ProductController::class, 'update'])->name('products.update');
         Route::post('/products/{product}/stock', [ProductController::class, 'addStock'])->name('products.stock');

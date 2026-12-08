@@ -98,6 +98,9 @@ export default function BarcodeScanner({ open, title = 'Scan Barcode', helper, s
                 const scanFrame = async () => {
                     if (cancelled || detectedRef.current || !videoRef.current) return
 
+                    // after a question, the item still in front of the camera is not scanned again
+                    if (pausedRef.current) lastRef.current.at = Date.now()
+
                     if (videoRef.current.readyState >= 2 && !pausedRef.current) {
                         try {
                             const codes = await detector.detect(videoRef.current)

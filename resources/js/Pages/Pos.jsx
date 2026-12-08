@@ -3,6 +3,7 @@ import { router, usePage } from '@inertiajs/react'
 import BarcodeScanner from '../Components/BarcodeScanner'
 import Layout from '../Components/Layout'
 import Modal, { Field } from '../Components/Modal'
+import QuickAdd from '../Components/QuickAdd'
 import { cents, newKey, peso, sameBarcode } from '../lib'
 
 // a new store starts with an empty cart
@@ -38,7 +39,8 @@ function Pos() {
     const [asking, setAsking] = useState(null)       // product: pack or tingi?
     const [miscOpen, setMiscOpen] = useState(false)
     const [scannerOpen, setScannerOpen] = useState(false)
-    const [marking, setMarking] = useState(false)    // tap = sold out / available
+    const [adding, setAdding] = useState(null)       // owner: a new product, then into the cart
+    const [marking, setMarking] = useState(null)     // tap marks an item: 'low' = almost out, 'out' = sold out
     const [cartOpen, setCartOpen] = useState(false)  // phone: the cart covers the products
     const [notice, setNotice] = useState(null)
     const [done, setDone] = useState(null)           // the saved sale, shows the change
@@ -119,7 +121,8 @@ function Pos() {
 
     const pick = product => {
         if (marking) {
-            router.post(`/products/${product.id}/available`, { is_available: !product.is_available }, { preserveState: true, preserveScroll: true })
+            const [url, data] = marking === 'low' ? ['low', { is_low: !product.is_low }] : ['available', { is_available: !product.is_available }]
+            router.post(`/products/${product.id}/${url}`, data, { preserveState: true, preserveScroll: true })
         } else if (product.has_tingi && canSell(product)) {
             setAsking(product)
         } else {
@@ -146,7 +149,9 @@ function Pos() {
                 router.reload({ only: ['products'], onSuccess: () => addScanned(product) })
                 return
             }
-            say('error', response.status === 404 ? `No product has barcode ${code}.` : 'Could not look up the barcode. Try again.')
+            if (response.status !== 404) say('error', 'Could not look up the barcode. Try again.')
+            else if (isOwner) setAdding({ barcode: code })
+            else say('error', `No product has barcode ${code}. Use ＋ Misc to sell it.`)
         } catch {
             say('error', 'No connection. Try again.')
         }
@@ -193,17 +198,18 @@ function Pos() {
                 </div>
 
                 <div className="pos-chips">
+                    <button type="button" className={marking === 'low' ? 'active' : ''} onClick={() => setMarking(marking === 'low' ? null : 'low')}>🔔 Almost out</button>
+                    <button type="button" className={marking === 'out' ? 'active' : ''} onClick={() => setMarking(marking === 'out' ? null : 'out')}>🚫 Sold out</button>
                     <button type="button" className={!category ? 'active' : ''} onClick={() => setCategory('')}>All</button>
                     {categories.map(name => (
                         <button type="button" key={name} className={category === name ? 'active' : ''} onClick={() => setCategory(name)}>{name}</button>
                     ))}
-                    <button type="button" className={marking ? 'active pos-chip-mark' : 'pos-chip-mark'} onClick={() => setMarking(!marking)}>🚫 Sold out</button>
                 </div>
 
                 {marking && (
                     <div className="barcode-notice barcode-notice--error pos-marking">
-                        Tap an item to mark it sold out or available.
-                        <button type="button" onClick={() => setMarking(false)}>Done</button>
+                        {marking === 'low' ? 'Tap what is almost out, it goes on the buying list. Tap again to undo.' : 'Tap an item to mark it sold out or available.'}
+                        <button type="button" onClick={() => setMarking(null)}>Done</button>
                     </div>
                 )}
                 {notice && !marking && (
@@ -216,7 +222,7 @@ function Pos() {
                             key={product.id}
                             product={product}
                             inCart={cart.filter(line => line.product_id === product.id).reduce((sum, line) => sum + line.qty, 0)}
-                            marking={marking}
+                            marking={!!marking}
                             onPick={() => pick(product)}
                             onAdd={tingi => add(product, tingi)}
                         />
@@ -227,6 +233,9 @@ function Pos() {
                         <div>🔍</div>
                         <h3>{products.length ? 'Nothing found' : 'No products in this store yet'}</h3>
                         <p>{products.length ? 'Try another word, or use ＋ Misc for an item without a product.' : 'The owner adds them on the Products page.'}</p>
+                        {isOwner && search.trim() && (
+                            <button type="button" className="product-primary-button" onClick={() => setAdding(/^\d{8,14}$/.test(search.trim()) ? { barcode: search.trim() } : { name: search.trim() })}>＋ Add “{search.trim()}”</button>
+                        )}
                     </div>
                 )}
             </section>
@@ -255,7 +264,7 @@ function Pos() {
             <BarcodeScanner
                 open={scannerOpen}
                 continuous
-                paused={!!asking}
+                paused={!!asking || !!adding}
                 status={notice}
                 title="Scan items"
                 helper="Keep scanning, each item goes to the cart. Close when finished."
@@ -275,6 +284,19 @@ function Pos() {
                     </div>
                     <p className="tt-muted tt-center">Left: {asking.stock_label}</p>
                 </Modal>
+            )}
+
+            {adding && (
+                <QuickAdd
+                    selling
+                    start={adding}
+                    onClose={() => setAdding(null)}
+                    onSaved={product => {
+                        setAdding(null)
+                        setSearch('')
+                        add(product)
+                    }}
+                />
             )}
 
             {miscOpen && (
@@ -328,7 +350,7 @@ function ProductCard({ product, inCart, marking, onPick, onAdd }) {
             ) : (
                 <span className="pos-price">{peso(product.unit_price)}</span>
             )}
-            <small className={`pos-stock pos-stock--${product.status}`}>{sellable || !product.is_available ? product.stock_label : 'Out of stock'}</small>
+            <small className={`pos-stock pos-stock--${product.status}`}>{product.is_low && '🔔 '}{sellable || !product.is_available ? product.stock_label : 'Out of stock'}</small>
         </Box>
     )
 }

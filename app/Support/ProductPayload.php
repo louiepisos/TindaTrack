@@ -36,12 +36,13 @@ class ProductPayload
             'is_favorite'     => (bool) $p->is_favorite,
             'is_available'    => (bool) $p->is_available,
             'track_stock'     => (bool) $p->track_stock,
+            'is_low'          => (bool) $p->low_at,
             'status'          => $p->status,
             'sold_7d'         => (int) ($sold[$p->id] ?? 0),
         ];
 
         if ($owner) {
-            $data['cost_price'] = (float) $p->cost_price;
+            $data['cost_price'] = $p->cost_price !== null ? (float) $p->cost_price : null;
             $data['supplier_id'] = $p->supplier_id;
             $data['supplier'] = optional($p->supplier)->name;
             $data['description'] = $p->description;

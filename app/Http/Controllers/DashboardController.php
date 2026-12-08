@@ -7,6 +7,7 @@ use App\Models\Sale;
 use App\Models\Store;
 use App\Models\User;
 use App\Models\UtangPayment;
+use App\Support\ProductPayload;
 use Inertia\Inertia;
 
 // DashboardController - the owner's view of today: sales and profit per store,
@@ -34,6 +35,9 @@ class DashboardController extends Controller
             ->selectRaw('utang.store_id, SUM(utang_payments.amount) as paid')
             ->pluck('paid', 'store_id');
 
+        $noCost = Product::where('is_active', true)->whereNull('cost_price')
+            ->groupBy('store_id')->selectRaw('store_id, COUNT(*) as items')->pluck('items', 'store_id');
+
         // a deactivated store still shows on a day it sold something
         $stores = Store::orderBy('id')->get()
             ->filter(fn ($s) => $s->is_active || $today->has($s->id))
@@ -47,14 +51,13 @@ class DashboardController extends Controller
                 'utang'      => round((float) ($today[$s->id]->utang ?? 0), 2),
                 'profit'     => round((float) ($today[$s->id]->profit ?? 0), 2),
                 'utang_paid' => round((float) ($payments[$s->id] ?? 0), 2),
+                'no_cost'    => (int) ($noCost[$s->id] ?? 0),
             ])->values();
 
-        $low = Product::with('store')
+        $toBuy = Product::with(['store', 'category', 'supplier'])
             ->where('is_active', true)
             ->whereHas('store', fn ($q) => $q->where('is_active', true))
-            ->where(fn ($q) => $q
-                ->where('is_available', false)
-                ->orWhere(fn ($w) => $w->where('track_stock', true)->whereColumn('stock_quantity', '<=', 'restock_threshold')));
+            ->toBuy();
 
         return Inertia::render('Dashboard', [
             'date'         => now()->format('l, F j'),
@@ -66,15 +69,16 @@ class DashboardController extends Controller
                 'profit'     => round($stores->sum('profit'), 2),
                 'utang_paid' => round($stores->sum('utang_paid'), 2),
             ],
-            'lowCount'     => (clone $low)->count(),
-            'lowStock'     => $low->orderBy('stock_quantity')->orderBy('name')->limit(30)->get()->map(fn ($p) => [
-                'id'     => $p->id,
-                'name'   => $p->name,
-                'emoji'  => $p->emoji,
-                'store'  => $p->store->emoji . ' ' . $p->store->name,
-                'stock'  => $p->stockLabel(),
-                'status' => $p->status,
-            ]),
+            // sold out first, then what the staff marked, then the lowest stock
+            'buyCount'     => (clone $toBuy)->count(),
+            'buyList'      => $toBuy
+                ->orderByRaw('CASE WHEN is_available THEN 1 ELSE 0 END')
+                ->orderByRaw('CASE WHEN low_at IS NULL THEN 1 ELSE 0 END')
+                ->orderBy('stock_quantity')->orderBy('name')->limit(100)->get()
+                ->map(fn ($p) => ProductPayload::make($p, true) + [
+                    'store'  => $p->store->emoji . ' ' . $p->store->name,
+                    'marked' => $p->low_at?->diffForHumans(),
+                ]),
             'staff'        => User::with('store')
                 ->where('role', 'tindera')
                 ->where('is_active', true)

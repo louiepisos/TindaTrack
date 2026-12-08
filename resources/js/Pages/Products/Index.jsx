@@ -3,7 +3,8 @@ import { useMemo, useState } from 'react'
 import { router, usePage } from '@inertiajs/react'
 import BarcodeScanner from '../../Components/BarcodeScanner'
 import Layout from '../../Components/Layout'
-import Modal, { Field } from '../../Components/Modal'
+import QuickAdd from '../../Components/QuickAdd'
+import StockModal from '../../Components/StockModal'
 import ProductForm from './ProductForm'
 import { peso, sameBarcode } from '../../lib'
 
@@ -16,12 +17,12 @@ const STATUS = {
 export default function Products() {
     const { products, categories, store } = usePage().props
     const [editing, setEditing] = useState(null)      // {} = new product
+    const [quick, setQuick] = useState(null)          // quick add, may start with a barcode
     const [stocking, setStocking] = useState(null)    // product that gets new stock
     const [search, setSearch] = useState('')
     const [selectedCategory, setSelectedCategory] = useState('all')
     const [stockFilter, setStockFilter] = useState('all')
     const [scannerOpen, setScannerOpen] = useState(false)
-    const [scanNotice, setScanNotice] = useState(null)
 
     const categoryOptions = useMemo(() => {
         const counts = products.reduce((acc, product) => {
@@ -48,7 +49,7 @@ export default function Products() {
         return products.filter(product => {
             const categoryKey = product.category_id ? String(product.category_id) : 'uncategorized'
             const matchesCategory = selectedCategory === 'all' || selectedCategory === categoryKey
-            const matchesStock = stockFilter === 'all' || product.status === stockFilter
+            const matchesStock = stockFilter === 'all' || (stockFilter === 'nocost' ? product.cost_price === null : product.status === stockFilter)
             const matchesSearch = !term
                 || String(product.quick_code) === term
                 || [product.name, product.sku, product.barcode, product.aliases, product.category]
@@ -73,21 +74,21 @@ export default function Products() {
         all: products.length,
         critical: products.filter(product => product.status === 'critical').length,
         low: products.filter(product => product.status === 'low').length,
+        nocost: products.filter(product => product.cost_price === null).length,
     }), [products])
 
     // scan = open the product, or start a new one with that barcode
     const handleBarcodeScanned = (barcode) => {
         setScannerOpen(false)
         const product = products.find(item => sameBarcode(item.barcode, barcode)) || products.find(item => sameBarcode(item.sku, barcode))
-        setScanNotice(product ? null : `No product has barcode ${barcode} yet. Fill in the form to add it.`)
-        setEditing(product ?? { barcode })
+        if (product) setEditing(product)
+        else setQuick({ barcode })
     }
 
     const resetFilters = () => {
         setSearch('')
         setSelectedCategory('all')
         setStockFilter('all')
-        setScanNotice(null)
     }
 
     const destroy = (product) => {
@@ -104,18 +105,19 @@ export default function Products() {
         <div className="product-price-stack">
             <div className="product-pack-price">{peso(product.unit_price)} <span>/ {product.pieces_per_pack > 1 ? product.pack_unit : product.unit}</span></div>
             {product.has_tingi && <div className="product-tingi-price">{peso(product.tingi_price)} <span>/ {product.unit}</span></div>}
+            {product.cost_price === null && <span className="tt-pill tt-pill--gold">No cost yet</span>}
         </div>
     )
 
     const renderStatus = (product) => {
         const status = STATUS[product.status]
-        const label = !product.is_available ? 'Sold out' : !product.track_stock ? 'Not counted' : status.label
+        const label = !product.is_available ? 'Sold out' : product.is_low ? '🔔 Almost out' : !product.track_stock ? 'Not counted' : status.label
         return <span className="product-status-pill" style={{ background: status.bg, color: status.color }}>{label}</span>
     }
 
     const renderActions = (product) => (
         <div className="product-row-actions">
-            {product.track_stock && <button type="button" onClick={() => setStocking(product)} className="product-icon-button" title="Add stock" aria-label={`Add stock to ${product.name}`}>➕</button>}
+            <button type="button" onClick={() => setStocking(product)} className="product-icon-button" title="Add stock" aria-label={`Add stock to ${product.name}`}>➕</button>
             <button type="button" onClick={() => setAvailable(product)} className="product-icon-button" title={product.is_available ? 'Mark sold out' : 'Mark available'} aria-label={`${product.is_available ? 'Mark sold out' : 'Mark available'}: ${product.name}`}>{product.is_available ? '🚫' : '✅'}</button>
             <button type="button" onClick={() => setEditing(product)} className="product-icon-button" title="Edit" aria-label={`Edit ${product.name}`}>✏️</button>
             <button type="button" onClick={() => destroy(product)} className="product-icon-button" title="Delete" aria-label={`Delete ${product.name}`}>🗑️</button>
@@ -132,7 +134,8 @@ export default function Products() {
                 </div>
                 <div className="products-hero-actions">
                     <button type="button" onClick={() => setScannerOpen(true)} className="product-secondary-button product-scan-button">📷 Scan Barcode</button>
-                    <button type="button" onClick={() => setEditing({})} className="product-primary-button">＋ Add Product</button>
+                    <button type="button" onClick={() => setEditing({})} className="product-secondary-button">＋ Full form</button>
+                    <button type="button" onClick={() => setQuick({})} className="product-primary-button">⚡ Quick add</button>
                 </div>
             </section>
 
@@ -164,6 +167,7 @@ export default function Products() {
                             <option value="all">All stock ({stockSummary.all})</option>
                             <option value="critical">Critical ({stockSummary.critical})</option>
                             <option value="low">Low stock ({stockSummary.low})</option>
+                            <option value="nocost">No cost yet ({stockSummary.nocost})</option>
                         </select>
                     </div>
                 </div>
@@ -204,7 +208,7 @@ export default function Products() {
                                             </td>
                                             <td className="product-muted-cell">{product.barcode || product.sku}</td>
                                             <td>{renderPrice(product)}</td>
-                                            <td className="product-muted-cell">{peso(product.cost_price)}</td>
+                                            <td className="product-muted-cell">{product.cost_price === null ? '—' : peso(product.cost_price)}</td>
                                             <td className="product-stock-cell">{product.track_stock ? product.stock_label : '—'}</td>
                                             <td>{renderStatus(product)}</td>
                                             <td>{renderActions(product)}</td>
@@ -246,13 +250,8 @@ export default function Products() {
                 )}
             </section>
 
-            {editing && (
-                <ProductForm
-                    product={editing}
-                    notice={scanNotice}
-                    onClose={() => { setEditing(null); setScanNotice(null) }}
-                />
-            )}
+            {editing && <ProductForm product={editing} onClose={() => setEditing(null)} />}
+            {quick && <QuickAdd start={quick} onClose={() => setQuick(null)} onFullForm={product => { setQuick(null); setEditing(product) }} />}
             {stocking && <StockModal product={stocking} onClose={() => setStocking(null)} />}
 
             <BarcodeScanner
@@ -263,44 +262,5 @@ export default function Products() {
                 onDetected={handleBarcodeScanned}
             />
         </Layout>
-    )
-}
-
-// new delivery or newly cooked servings
-function StockModal({ product, onClose }) {
-    const hasPack = product.pieces_per_pack > 1
-    const [packs, setPacks] = useState('')
-    const [loose, setLoose] = useState('')
-    const [error, setError] = useState('')
-    const [busy, setBusy] = useState(false)
-    const pieces = Number(packs || 0) * product.pieces_per_pack + Number(loose || 0)
-
-    const submit = event => {
-        event.preventDefault()
-        setBusy(true)
-        router.post(`/products/${product.id}/stock`, { pieces }, {
-            preserveScroll: true,
-            preserveState: true,
-            onSuccess: onClose,
-            onError: errors => setError(errors.pieces || 'Try again.'),
-            onFinish: () => setBusy(false),
-        })
-    }
-
-    return (
-        <Modal small title={`Add stock: ${product.name}`} onClose={onClose}>
-            <form onSubmit={submit}>
-                <p className="tt-muted">Now: {product.stock_label}</p>
-                {hasPack && (
-                    <Field label={`New ${product.pack_unit}s`} hint={`${product.pieces_per_pack} ${product.unit} each`}>
-                        <input autoFocus className="product-input" type="number" min="0" step="1" inputMode="numeric" value={packs} onChange={event => setPacks(event.target.value)} />
-                    </Field>
-                )}
-                <Field label={hasPack ? `Loose ${product.unit}` : `New ${product.unit}`} error={error}>
-                    <input autoFocus={!hasPack} className="product-input" type="number" min="0" step="1" inputMode="numeric" value={loose} onChange={event => setLoose(event.target.value)} />
-                </Field>
-                <button type="submit" className="product-primary-button tt-full" disabled={busy || pieces < 1}>Add {pieces || ''} {product.unit}</button>
-            </form>
-        </Modal>
     )
 }

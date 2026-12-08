@@ -258,7 +258,7 @@ class SaleTest extends StoreTestCase
             ->where('stores_today.1.total', 120)->where('stores_today.1.profit', 40)
             ->where('stores_today.1.utang', 120)->where('stores_today.1.utang_paid', 20)
             ->where('all.total', 134)->where('all.profit', 44)
-            ->where('lowCount', 2)
+            ->where('buyCount', 2)
             ->has('staff', 2)->where('staff.0.online', true));
     }
 }

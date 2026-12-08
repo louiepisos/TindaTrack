@@ -14,7 +14,7 @@ const MODES = [
 const round = (value, digits = 2) => Number(Number(value).toFixed(digits))
 
 // add or edit one product. product = {} for a new one
-export default function ProductForm({ product, notice, onClose }) {
+export default function ProductForm({ product, onClose }) {
     const { categories, suppliers } = usePage().props
     const isNew = !product.id
     const perPack = product.pieces_per_pack ?? 1
@@ -112,7 +112,6 @@ export default function ProductForm({ product, notice, onClose }) {
 
     return (
         <Modal title={isNew ? '＋ Add Product' : `✏️ ${product.name}`} onClose={onClose}>
-            {notice && <div className="barcode-notice barcode-notice--error">{notice}</div>}
             <form onSubmit={submit}>
                 <div className="product-form-grid">
                     {input('name', 'Product name *', { required: true, maxLength: 255, placeholder: 'e.g. Maxx Candy' })}
@@ -157,7 +156,7 @@ export default function ProductForm({ product, notice, onClose }) {
                     {both && input('pieces_per_pack', 'Pieces in one pack *', { type: 'number', min: '2', max: '10000', step: '1', inputMode: 'numeric', required: true, placeholder: '20' })}
                     {both && input('pack_unit', 'Pack is called', { maxLength: 30, placeholder: 'pack, box, ream' })}
                     {input('unit', both ? 'One piece is called' : 'Unit', { maxLength: 30, placeholder: both ? 'stick, sachet' : 'pcs, serving, bottle' })}
-                    {input('cost_price', both ? 'Cost of one pack (₱) *' : 'Cost of ONE item (₱) *', { ...money, min: '0', step: '0.0001', hint: 'what you paid' })}
+                    {input('cost_price', both ? 'Cost of one pack (₱)' : 'Cost of ONE item (₱)', { ...money, required: false, min: '0', step: '0.0001', hint: 'what you paid', placeholder: 'empty = not known yet' })}
                     {input('unit_price', both ? 'Price of one pack (₱) *' : 'Price (₱) *', money)}
                     {both && input('tingi_price', 'Tingi price, 1 piece (₱) *', money)}
                 </div>
@@ -187,7 +186,7 @@ export default function ProductForm({ product, notice, onClose }) {
                 )}
 
                 <div className="product-form-section pf-switches">
-                    <Switch label="Count the stock" hint="Turn off for food like rice" checked={data.track_stock} onChange={value => setData('track_stock', value)} />
+                    <Switch label="Count the stock" hint="Turn off for rice, ice, candy" checked={data.track_stock} onChange={value => setData('track_stock', value)} />
                     <Switch label="Available" hint="Off = sold out, can not be sold" checked={data.is_available} onChange={value => setData('is_available', value)} />
                     <Switch label="⭐ Favorite" hint="Shown first in the POS" checked={data.is_favorite} onChange={value => setData('is_favorite', value)} />
                 </div>

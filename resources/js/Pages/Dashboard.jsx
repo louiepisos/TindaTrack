@@ -1,10 +1,13 @@
+import { useState } from 'react'
 import { Link, router, usePage } from '@inertiajs/react'
 import Layout from '../Components/Layout'
+import StockModal from '../Components/StockModal'
 import { peso } from '../lib'
 
 // the owner's view of today
 export default function Dashboard() {
-    const { date, stores_today: stores, all, lowCount, lowStock, staff, auth } = usePage().props
+    const { date, stores_today: stores, all, buyCount, buyList, staff, auth } = usePage().props
+    const [stocking, setStocking] = useState(null) // product that was bought
 
     return (
         <Layout>
@@ -34,6 +37,7 @@ export default function Dashboard() {
                                 <dt>Profit</dt><dd className={store.profit < 0 ? 'tt-red' : 'tt-green'}>{peso(store.profit)}</dd>
                                 <dt>Sold as utang</dt><dd>{peso(store.utang)}</dd>
                                 <dt>Utang payments</dt><dd>{peso(store.utang_paid)}</dd>
+                                {store.no_cost > 0 && <><dt>No cost yet, adds no profit</dt><dd>{store.no_cost} item{store.no_cost === 1 ? '' : 's'}</dd></>}
                             </dl>
                         </div>
                     ))}
@@ -42,18 +46,19 @@ export default function Dashboard() {
 
             <div className="dash-two">
                 <section className="tt-card">
-                    <h2>Low stock ({lowCount})</h2>
-                    {!lowStock.length && <p className="tt-muted">Nothing is running low.</p>}
+                    <h2>🛍️ Buying list ({buyCount})</h2>
+                    {!buyList.length && <p className="tt-muted">Nothing is running low.</p>}
                     <ul className="dash-list">
-                        {lowStock.map(product => (
+                        {buyList.map(product => (
                             <li key={product.id}>
                                 <span>{product.emoji}</span>
-                                <div><strong>{product.name}</strong><small>{product.store}</small></div>
-                                <em className={`tt-pill tt-pill--${product.status === 'critical' ? 'red' : 'gold'}`}>{product.stock}</em>
+                                <div><strong>{product.name}</strong><small>{product.store}{product.marked && ` · 🔔 ${product.marked}`}</small></div>
+                                <em className={`tt-pill tt-pill--${product.status === 'critical' ? 'red' : 'gold'}`}>{product.stock_label}</em>
+                                <button type="button" className="product-icon-button" title="Add stock" aria-label={`Add stock to ${product.name}`} onClick={() => setStocking(product)}>➕</button>
                             </li>
                         ))}
                     </ul>
-                    {lowCount > lowStock.length && <p className="tt-muted">and {lowCount - lowStock.length} more on the <Link href="/products" className="tt-gold">Products page</Link></p>}
+                    {buyCount > buyList.length && <p className="tt-muted">and {buyCount - buyList.length} more on the <Link href="/products" className="tt-gold">Products page</Link></p>}
                 </section>
 
                 <section className="tt-card">
@@ -70,6 +75,8 @@ export default function Dashboard() {
                     </ul>
                 </section>
             </div>
+
+            {stocking && <StockModal product={stocking} onClose={() => setStocking(null)} />}
         </Layout>
     )
 }

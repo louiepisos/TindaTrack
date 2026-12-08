@@ -143,7 +143,8 @@ class SaleRecorder
             'base_qty'    => $product->track_stock ? $product->piecesFor($tingi) * $qty : 0,
             'is_tingi'    => $tingi,
             'unit_price'  => Cents::toPesos(Cents::from($price)),
-            'cost_price'  => $product->costFor($tingi),
+            // cost not known yet = no profit, the same as misc items
+            'cost_price'  => $product->costFor($tingi) ?? Cents::from($price) / 100,
             'total_price' => Cents::toPesos(Cents::from($price) * $qty),
         ];
     }

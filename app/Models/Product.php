@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -17,6 +18,7 @@ use Illuminate\Support\Str;
 //   selling a pack takes pieces_per_pack pieces, selling tingi takes 1 piece
 // products with pieces_per_pack = 1 are sold as one item at unit_price.
 // karinderya food like rice can turn track_stock off (no counting at all).
+// cost_price can be empty (not known yet), then a sale adds no profit.
 
 class Product extends Model
 {
@@ -28,7 +30,7 @@ class Product extends Model
         'unit_price', 'cost_price', 'tingi_price', 'pieces_per_pack',
         'stock_quantity', 'restock_threshold', 'max_stock',
         'unit', 'pack_unit', 'scan_as', 'barcode',
-        'is_active', 'is_favorite', 'is_available', 'track_stock',
+        'is_active', 'is_favorite', 'is_available', 'track_stock', 'low_at',
     ];
 
     protected $casts = [
@@ -44,6 +46,7 @@ class Product extends Model
         'is_favorite'       => 'boolean',
         'is_available'      => 'boolean',
         'track_stock'       => 'boolean',
+        'low_at'            => 'datetime',
     ];
 
     protected $appends = ['status'];
@@ -102,9 +105,10 @@ class Product extends Model
         return $isTingi ? 1 : max(1, (int) $this->pieces_per_pack);
     }
 
-    // what one sold item cost you (a piece costs pack cost / pieces per pack)
-    public function costFor(bool $isTingi): float
+    // what one sold item cost you (a piece costs pack cost / pieces per pack), null = not known yet
+    public function costFor(bool $isTingi): ?float
     {
+        if ($this->cost_price === null) return null;
         $pack = (float) $this->cost_price;
         return $isTingi && $this->pieces_per_pack > 1 ? round($pack / $this->pieces_per_pack, 4) : $pack;
     }
@@ -118,7 +122,7 @@ class Product extends Model
     public function stockLabel(): string
     {
         if (!$this->is_available) return 'Sold out';
-        if (!$this->track_stock) return 'Available';
+        if (!$this->track_stock) return $this->low_at ? 'Almost out' : 'Available';
         $qty = (int) $this->stock_quantity;
         if ($this->pieces_per_pack > 1) {
             $packs = intdiv(max(0, $qty), $this->pieces_per_pack);
@@ -135,11 +139,21 @@ class Product extends Model
     public function getStatusAttribute(): string
     {
         if (!$this->is_available) return 'critical';
-        if (!$this->track_stock) return 'active';
-        if ($this->stock_quantity <= 0) return 'critical';
-        if ($this->stock_quantity <= ($this->restock_threshold * 0.5)) return 'critical';
-        if ($this->stock_quantity <= $this->restock_threshold) return 'low';
-        return 'active';
+        if ($this->track_stock) {
+            if ($this->stock_quantity <= 0) return 'critical';
+            if ($this->stock_quantity <= ($this->restock_threshold * 0.5)) return 'critical';
+            if ($this->stock_quantity <= $this->restock_threshold) return 'low';
+        }
+        return $this->low_at ? 'low' : 'active'; // low_at = marked "almost out" by hand
+    }
+
+    // what to buy: sold out, marked "almost out", or counted and running low
+    public function scopeToBuy(Builder $query): void
+    {
+        $query->where(fn ($q) => $q
+            ->where('is_available', false)
+            ->orWhereNotNull('low_at')
+            ->orWhere(fn ($w) => $w->where('track_stock', true)->whereColumn('stock_quantity', '<=', 'restock_threshold')));
     }
 
     public function getPhotoUrlAttribute(): ?string
